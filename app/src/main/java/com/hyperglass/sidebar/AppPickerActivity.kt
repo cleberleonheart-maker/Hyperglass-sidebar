@@ -3,9 +3,12 @@ package com.hyperglass.sidebar
 import android.content.ClipData
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.text.Editable
@@ -30,9 +33,15 @@ class AppPickerActivity : AppCompatActivity() {
 
     private val selected = LinkedHashSet<String>()
     private val apps = mutableListOf<AppInfo>()
+    private val iconCache = mutableMapOf<String, Drawable>()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var orderHolder: LinearLayout
     private lateinit var listHolder: LinearLayout
     private var currentFilter = ""
+    private var loadingApps = true
+    private var visibleAppLimit = PAGE_SIZE
+    private var loadGeneration = 0
+    private val filterRunnable = Runnable { renderApps(currentFilter) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,9 +50,9 @@ class AppPickerActivity : AppCompatActivity() {
             .filter { it.isNotEmpty() }
             .take(8)
             .forEach { selected.add(it) }
-        loadApps()
         setContentView(buildUi())
         render("")
+        loadApps()
     }
 
     override fun onResume() {
@@ -51,17 +60,46 @@ class AppPickerActivity : AppCompatActivity() {
         GlassUi.applySystemBars(this)
     }
 
+    override fun onDestroy() {
+        loadGeneration++
+        mainHandler.removeCallbacks(filterRunnable)
+        super.onDestroy()
+    }
+
     private fun loadApps() {
+        val generation = ++loadGeneration
+        Thread {
+            val loadedApps = runCatching { queryApps() }.getOrDefault(emptyList())
+            mainHandler.post {
+                if (generation != loadGeneration || isFinishing || isDestroyed) return@post
+                apps.clear()
+                apps.addAll(loadedApps)
+                loadingApps = false
+                render(currentFilter)
+            }
+        }.start()
+    }
+
+    private fun queryApps(): List<AppInfo> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolved = packageManager.queryIntentActivities(intent, 0)
-        apps.clear()
-        resolved.forEach { info ->
-            val label = runCatching { info.loadLabel(packageManager).toString() }
-                .getOrDefault(info.activityInfo.packageName.substringAfterLast('.'))
-            val packageName = info.activityInfo.packageName
-            if (apps.none { it.packageName == packageName }) apps.add(AppInfo(label, packageName))
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.queryIntentActivities(
+                intent,
+                android.content.pm.PackageManager.ResolveInfoFlags.of(0L)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.queryIntentActivities(intent, 0)
         }
-        apps.sortBy { it.label.lowercase(Locale.getDefault()) }
+        val uniqueApps = LinkedHashMap<String, AppInfo>()
+        resolved.forEach { info ->
+            val packageName = info.activityInfo?.packageName ?: return@forEach
+            if (uniqueApps.containsKey(packageName)) return@forEach
+            val label = runCatching { info.loadLabel(packageManager).toString() }
+                .getOrDefault(packageName.substringAfterLast('.'))
+            uniqueApps[packageName] = AppInfo(label, packageName)
+        }
+        return uniqueApps.values.sortedBy { it.label.lowercase(Locale.getDefault()) }
     }
 
     private fun buildUi(): View {
@@ -119,7 +157,10 @@ class AppPickerActivity : AppCompatActivity() {
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                render(s?.toString().orEmpty())
+                currentFilter = s?.toString().orEmpty()
+                visibleAppLimit = PAGE_SIZE
+                mainHandler.removeCallbacks(filterRunnable)
+                mainHandler.postDelayed(filterRunnable, FILTER_DELAY_MS)
             }
             override fun afterTextChanged(s: Editable?) = Unit
         })
@@ -134,8 +175,21 @@ class AppPickerActivity : AppCompatActivity() {
 
     private fun renderApps(filter: String) {
         listHolder.removeAllViews()
+        if (loadingApps) {
+            listHolder.addView(appPickerStateText(getString(R.string.app_picker_loading)))
+            return
+        }
         val query = filter.trim().lowercase(Locale.getDefault())
-        apps.filter { it.label.lowercase(Locale.getDefault()).contains(query) }.forEach { app ->
+        val filteredApps = apps.filter {
+            it.label.lowercase(Locale.getDefault()).contains(query) ||
+                it.packageName.lowercase(Locale.ROOT).contains(query)
+        }
+        if (filteredApps.isEmpty()) {
+            listHolder.addView(appPickerStateText(getString(R.string.app_picker_empty)))
+            return
+        }
+        val visibleApps = filteredApps.take(visibleAppLimit)
+        visibleApps.forEach { app ->
             val row = CheckBox(this).apply {
                 text = app.label
                 isChecked = app.packageName in selected
@@ -165,7 +219,33 @@ class AppPickerActivity : AppCompatActivity() {
             }
             listHolder.addView(row)
         }
+        if (filteredApps.size > visibleApps.size) {
+            val remaining = filteredApps.size - visibleApps.size
+            listHolder.addView(GlassUi.text(
+                this,
+                getString(R.string.app_picker_load_more, remaining),
+                12f,
+                GlassUi.accent(this),
+                true,
+                Gravity.CENTER
+            ).apply {
+                background = tileBackground()
+                setPadding(dp(12), dp(13), dp(12), dp(13))
+                layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(5) }
+                setOnClickListener {
+                    visibleAppLimit += PAGE_SIZE
+                    renderApps(currentFilter)
+                }
+            })
+        }
     }
+
+    private fun appPickerStateText(message: String): View =
+        GlassUi.text(this, message, 12f, GlassUi.muted(this), false, Gravity.CENTER).apply {
+            background = tileBackground()
+            setPadding(dp(12), dp(20), dp(12), dp(20))
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(5) }
+        }
 
     private fun renderOrder() {
         orderHolder.removeAllViews()
@@ -212,7 +292,9 @@ class AppPickerActivity : AppCompatActivity() {
             )
             layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(10) }
         }
-        val icon = runCatching { packageManager.getApplicationIcon(packageName) }.getOrNull()
+        val icon = iconCache[packageName] ?: runCatching {
+            packageManager.getApplicationIcon(packageName)
+        }.getOrNull()?.also { iconCache[packageName] = it }
         if (icon != null) {
             iconHolder.addView(ImageView(this).apply {
                 setImageDrawable(icon)
@@ -291,7 +373,8 @@ class AppPickerActivity : AppCompatActivity() {
         if (sourceIndex < 0 || targetIndex < 0 || sourceIndex == targetIndex) return
         val reordered = selected.toMutableList()
         val moved = reordered.removeAt(sourceIndex)
-        reordered.add(targetIndex, moved)
+        val insertionIndex = if (sourceIndex < targetIndex) targetIndex - 1 else targetIndex
+        reordered.add(insertionIndex, moved)
         selected.clear()
         selected.addAll(reordered)
         save()
@@ -325,5 +408,7 @@ class AppPickerActivity : AppCompatActivity() {
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         const val DRAG_LABEL = "com.hyperglass.sidebar.APP_ORDER"
+        const val PAGE_SIZE = 50
+        const val FILTER_DELAY_MS = 180L
     }
 }

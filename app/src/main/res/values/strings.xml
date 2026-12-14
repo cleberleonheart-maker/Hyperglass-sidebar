@@ -77,6 +77,9 @@
     <string name="app_picker_position">Posição %1$d</string>
     <string name="app_picker_drag_description">Arrastar para reordenar %1$s</string>
     <string name="app_picker_remove">Remover atalho</string>
+    <string name="app_picker_loading">Carregando apps…</string>
+    <string name="app_picker_empty">Nenhum app encontrado</string>
+    <string name="app_picker_load_more">Carregar mais (%1$d)</string>
 
     <string name="notes_new">Nova nota</string>
     <string name="notes_empty">Nenhuma nota ainda. Toque em + para criar uma.</string>
