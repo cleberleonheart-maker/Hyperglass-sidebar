@@ -6,4 +6,10 @@
     <external-files-path
         name="screen_recordings"
         path="Movies/" />
+    <external-files-path
+        name="updates"
+        path="Download/" />
+    <files-path
+        name="updates_files"
+        path="updates/" />
 </paths>

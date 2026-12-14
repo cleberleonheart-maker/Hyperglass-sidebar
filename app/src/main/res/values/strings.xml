@@ -207,4 +207,8 @@
     <string name="update_download_title">HyperGlass %1$s</string>
     <string name="update_download_description">Download da nova versão</string>
     <string name="update_download_started">Download da atualização iniciado</string>
+    <string name="update_install">Atualizar</string>
+    <string name="update_downloading">Baixando atualização… %1$d%%</string>
+    <string name="update_install_permission_needed">Permita a instalação de apps desconhecidos para atualizar</string>
+    <string name="update_install_failed">Não foi possível iniciar a instalação</string>
 </resources>

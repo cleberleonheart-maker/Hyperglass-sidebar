@@ -2,7 +2,6 @@ package com.hyperglass.sidebar
 
 import android.Manifest
 import android.app.ActivityManager
-import android.app.DownloadManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -12,12 +11,15 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.GridLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -25,10 +27,16 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
     private val statusUpdaters = mutableListOf<() -> Unit>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var updateProgressMessage: TextView? = null
     private lateinit var statusChip: TextView
     private lateinit var actionButton: TextView
     private val pendingRefresh = Runnable {         refresh()
@@ -400,7 +408,7 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle(R.string.update_available_title)
             .setMessage(message)
-            .setPositiveButton(R.string.update_download) { _, _ -> downloadUpdate(release) }
+            .setPositiveButton(R.string.update_install) { _, _ -> downloadUpdate(release) }
             .setNegativeButton(R.string.update_later) { _, _ ->
                 Prefs.putString(this, Prefs.SKIPPED_UPDATE_VERSION, release.version)
             }
@@ -413,20 +421,118 @@ class MainActivity : AppCompatActivity() {
             openExternalUrl(release.releaseUrl)
             return
         }
-        val request = DownloadManager.Request(Uri.parse(downloadUrl))
-            .setTitle(getString(R.string.update_download_title, release.version))
-            .setDescription(getString(R.string.update_download_description))
-            .setMimeType("application/vnd.android.package-archive")
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(false)
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        runCatching {
-            val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            manager.enqueue(request)
-        }.onSuccess {
-            toast(getString(R.string.update_download_started))
-        }.onFailure {
-            openExternalUrl(release.releaseUrl)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            toast(getString(R.string.update_install_permission_needed))
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            }
+            return
+        }
+        val directory = getExternalFilesDir("Download") ?: File(filesDir, "updates")
+        val target = File(directory, "update-${release.version}.apk")
+        val progress = showUpdateProgress()
+        Thread {
+            val downloaded = downloadApk(downloadUrl, target) { percent ->
+                mainHandler.post {
+                    if (!progress.isShowing) return@post
+                    updateProgressMessage?.text = getString(R.string.update_downloading, percent)
+                }
+            }
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                if (progress.isShowing) progress.dismiss()
+                if (!downloaded) {
+                    toast(getString(R.string.update_check_failed))
+                    return@post
+                }
+                installApk(target)
+            }
+        }.start()
+    }
+
+    private fun showUpdateProgress(): AlertDialog {
+        val message = GlassUi.text(this, getString(R.string.update_downloading, 0), 13f, GlassUi.text(this))
+        updateProgressMessage = message
+        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+        }
+        val holder = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(20), dp(24), dp(8))
+            addView(message)
+            addView(progressBar, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
+        }
+        return AlertDialog.Builder(this)
+            .setView(holder)
+            .setCancelable(false)
+            .create()
+            .also { it.show() }
+    }
+
+    private fun downloadApk(url: String, target: File, onProgress: (Int) -> Unit): Boolean {
+        var currentUrl = url
+        repeat(5) {
+            val connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 15000
+                readTimeout = 20000
+                setRequestProperty("User-Agent", "HyperGlassSidebar-Android")
+            }
+            try {
+                connection.connect()
+                val code = connection.responseCode
+                if (code in 300..399) {
+                    val location = connection.getHeaderField("Location")
+                    if (location.isNullOrBlank()) return false
+                    currentUrl = URL(URL(currentUrl), location).toString()
+                    return@repeat
+                }
+                if (code !in 200..299) return false
+                val total = connection.contentLength
+                target.parentFile?.mkdirs()
+                connection.inputStream.use { input ->
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var downloadedBytes = 0L
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            downloadedBytes += read
+                            if (total > 0) {
+                                val percent = ((downloadedBytes * 100) / total).toInt().coerceIn(0, 100)
+                                onProgress(percent)
+                            }
+                        }
+                    }
+                }
+                return target.length() > 0
+            } catch (error: Exception) {
+                return false
+            } finally {
+                connection.disconnect()
+            }
+        }
+        return false
+    }
+
+    private fun installApk(file: File) {
+        val uri = runCatching {
+            FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        }.getOrNull()
+        if (uri == null) {
+            toast(getString(R.string.update_install_failed))
+            return
+        }
+        val viewIntent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching { startActivity(viewIntent) }.onFailure {
+            val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            runCatching { startActivity(installIntent) }
+                .onFailure { toast(getString(R.string.update_install_failed)) }
         }
     }
 
