@@ -99,6 +99,13 @@
     <string name="sidebar_drag_description">Mover painel</string>
     <string name="sidebar_close_description">Fechar painel</string>
     <string name="sidebar_apps">APPS RÁPIDOS</string>
+    <string name="sidebar_tab_home">Início</string>
+    <string name="sidebar_tab_apps">Apps</string>
+    <string name="sidebar_tab_system">Sistema</string>
+    <string name="sidebar_tab_media">Mídia</string>
+    <string name="sidebar_tab_notes">Notas</string>
+    <string name="sidebar_tab_clipboard">Clip</string>
+    <string name="sidebar_handle_long_press_description">Toque e segure para abrir o app</string>
     <string name="sidebar_controls">CONTROLES</string>
     <string name="sidebar_media">MÍDIA</string>
     <string name="sidebar_tools">FERAMENTAS</string>

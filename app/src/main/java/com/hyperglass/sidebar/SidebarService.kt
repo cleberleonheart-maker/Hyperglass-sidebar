@@ -38,6 +38,7 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.DisplayMetrics
 import android.view.Gravity
+import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -48,6 +49,7 @@ import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -67,9 +69,12 @@ import java.util.Locale
 class SidebarService : Service() {
 
     private enum class PanelPage {
-        MAIN,
-        CLIPBOARD,
-        NOTES
+        HOME,
+        APPS,
+        SYSTEM,
+        MEDIA,
+        NOTES,
+        CLIPBOARD
     }
 
     private inner class AccessibleTextView(context: Context) : AppCompatTextView(context) {
@@ -87,6 +92,9 @@ class SidebarService : Service() {
         const val EXTRA_PANEL_PAGE = "com.hyperglass.sidebar.extra.PANEL_PAGE"
         const val CHANNEL_ID = "hyperglass_sidebar"
         const val NOTIFICATION_ID = 2024
+        private const val LONG_PRESS_DELAY_MS = 600L
+        private const val FLING_MIN_DISTANCE = 48
+        private const val FLING_MIN_VELOCITY = 800
     }
 
     private lateinit var windowManager: WindowManager
@@ -95,13 +103,11 @@ class SidebarService : Service() {
     private var handleParams: WindowManager.LayoutParams? = null
     private var panelParams: WindowManager.LayoutParams? = null
     private var contentHolder: FrameLayout? = null
-    private var mainContent: View? = null
-    private var clipboardContent: View? = null
-    private var notesContent: View? = null
+    private val tabViews = mutableMapOf<PanelPage, TextView>()
     private var clipboardSearchInput: EditText? = null
     private var clipboardResultsHolder: LinearLayout? = null
     private var panelOpen = false
-    private var panelPage = PanelPage.MAIN
+    private var panelPage = PanelPage.HOME
     private var panelAnimationToken = 0
 
     private var wifiStatus: TextView? = null
@@ -176,7 +182,7 @@ class SidebarService : Service() {
             recordingStartedAt = intent.getLongExtra(ScreenRecordService.EXTRA_RECORDING_STARTED_AT, 0L)
             if (recordingActive) scheduleRecordingTicker() else mainHandler.removeCallbacks(recordingTicker)
             updateRecordingStatus()
-            if (panelOpen && panelPage == PanelPage.MAIN) refreshContent()
+            if (panelOpen && panelPage == PanelPage.MEDIA) refreshContent()
         }
     }
 
@@ -509,7 +515,7 @@ class SidebarService : Service() {
         handleParams = null
         panelParams = null
         panelOpen = false
-        panelPage = PanelPage.MAIN
+        panelPage = PanelPage.HOME
     }
 
     private fun buildHandle() {
@@ -527,7 +533,8 @@ class SidebarService : Service() {
             textSize = 22f
             background = GlassUi.pillDrawable(this@SidebarService)
             elevation = dp(10).toFloat()
-            contentDescription = getString(R.string.sidebar_handle_description)
+            contentDescription = getString(R.string.sidebar_handle_description) + ". " +
+                getString(R.string.sidebar_handle_long_press_description)
             isClickable = true
             isFocusable = true
         }
@@ -535,24 +542,55 @@ class SidebarService : Service() {
         var touchX = 0f
         var touchY = 0f
         var moved = false
+        var longPressTriggered = false
+        var flingPage: String? = null
+        val gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+                val origin = e1 ?: return false
+                val deltaY = e2.rawY - origin.rawY
+                if (kotlin.math.abs(deltaY) < dp(FLING_MIN_DISTANCE).toFloat()) return false
+                if (kotlin.math.abs(velocityX) > kotlin.math.abs(velocityY)) return false
+                if (kotlin.math.abs(velocityY) < dp(FLING_MIN_VELOCITY).toFloat()) return false
+                flingPage = if (deltaY < 0) "home" else "system"
+                return true
+            }
+        })
+        val handler = Handler(Looper.getMainLooper())
+        val longPressRunnable = Runnable {
+            longPressTriggered = true
+            haptic()
+            startActivity(
+                Intent(this@SidebarService, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
         view.setOnClickListener {
             haptic()
             if (panelOpen) closePanel() else openPanel()
         }
         view.setOnTouchListener { _, event ->
             val params = handleParams ?: return@setOnTouchListener false
+            gestureDetector.onTouchEvent(event)
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     startY = params.y
                     touchX = event.rawX
                     touchY = event.rawY
                     moved = false
+                    longPressTriggered = false
+                    flingPage = null
+                    handler.postDelayed(longPressRunnable, LONG_PRESS_DELAY_MS)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - touchX
                     val dy = event.rawY - touchY
-                    if (kotlin.math.abs(dx) > dp(6).toFloat() || kotlin.math.abs(dy) > dp(6).toFloat()) moved = true
+                    if (kotlin.math.abs(dx) > dp(6).toFloat() || kotlin.math.abs(dy) > dp(6).toFloat()) {
+                        if (!moved) handler.removeCallbacks(longPressRunnable)
+                        moved = true
+                    }
                     if (moved) {
                         val (screenWidth, screenHeight) = screenSize()
                         if (kotlin.math.abs(dx) > dp(32).toFloat() && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
@@ -570,16 +608,23 @@ class SidebarService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
+                    handler.removeCallbacks(longPressRunnable)
+                    val targetPage = flingPage
                     if (moved) {
                         val (_, screenHeight) = screenSize()
                         Prefs.putInt(this@SidebarService, Prefs.HANDLE_Y_RATIO,
                             (params.y * 1000 / screenHeight).coerceIn(0, 1000))
-                    } else {
+                    }
+                    if (targetPage != null && !longPressTriggered) {
+                        haptic()
+                        openPanel(targetPage)
+                    } else if (!moved && !longPressTriggered) {
                         view.performClick()
                     }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(longPressRunnable)
                     moved = false
                     true
                 }
@@ -658,9 +703,12 @@ class SidebarService : Service() {
     private fun openPanel(page: String? = null) {
         val view = panelView ?: return
         panelPage = when (page?.lowercase(Locale.getDefault())) {
+            "apps" -> PanelPage.APPS
+            "system", "sistema" -> PanelPage.SYSTEM
+            "media", "midia" -> PanelPage.MEDIA
+            "notes", "notas" -> PanelPage.NOTES
             "clipboard" -> PanelPage.CLIPBOARD
-            "notes" -> PanelPage.NOTES
-            else -> PanelPage.MAIN
+            else -> PanelPage.HOME
         }
         var attached = true
         if (view.parent == null) {
@@ -702,7 +750,7 @@ class SidebarService : Service() {
 
     private fun closePanel() {
         panelOpen = false
-        panelPage = PanelPage.MAIN
+        panelPage = PanelPage.HOME
         val view = panelView ?: return
         val token = ++panelAnimationToken
         val offset = if (Prefs.getInt(this, Prefs.SIDE, 1) == 1) dp(12).toFloat() else (-dp(12)).toFloat()
@@ -837,6 +885,8 @@ class SidebarService : Service() {
         }
         root.addView(divider)
 
+        root.addView(buildTabBar())
+
         contentHolder = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
         }
@@ -876,18 +926,46 @@ class SidebarService : Service() {
             layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
         }
 
-    private fun buildMainContent(): View {
-        statusTileViews.clear()
+    private fun buildHomeContent(): View {
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(6), 0, dp(4))
         }
+        inner.addView(GlassUi.section(this, getString(R.string.sidebar_tools)))
+        val toolsGrid = grid(4)
+        toolsGrid.addGridItem(tile("\u270E", getString(R.string.sidebar_notes)) {
+            showNotes()
+        })
+        toolsGrid.addGridItem(tile("\u29C9", getString(R.string.sidebar_clipboard)) { showClipboard() })
+        toolsGrid.addGridItem(tile("\u2211", getString(R.string.sidebar_calculator)) { openCalculator() })
+        toolsGrid.addGridItem(tile("\u2699", getString(R.string.sidebar_configuration)) {
+            startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            closePanel()
+        })
+        toolsGrid.addGridItem(tile("\u2301", getString(R.string.sidebar_wifi_qr)) {
+            startActivity(Intent(this, WifiQrActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            closePanel()
+        })
+        toolsGrid.addGridItem(tile("\u25F7", getString(R.string.sidebar_timer)) {
+            openTimer()
+        })
+        toolsGrid.addGridItem(tile("\u25A3", getString(R.string.sidebar_battery_settings)) {
+            openBatterySettings()
+        })
+        inner.addView(toolsGrid)
+        return scrollContent(inner)
+    }
 
+    private fun buildAppsContent(): View {
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(6), 0, dp(4))
+        }
         inner.addView(GlassUi.section(this, getString(R.string.sidebar_apps)))
         val appsGrid = grid(4)
         val packages = configuredApps()
         if (packages.isEmpty()) {
-            appsGrid.addGridItem(tile("✦", getString(R.string.sidebar_choose_apps)) {
+            appsGrid.addGridItem(tile("\u2726", getString(R.string.sidebar_choose_apps)) {
                 startActivity(Intent(this, AppPickerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 closePanel()
             })
@@ -897,120 +975,119 @@ class SidebarService : Service() {
             }
         }
         inner.addView(appsGrid)
+        inner.addView(compactButton(getString(R.string.sidebar_choose_apps), GlassUi.accent(this)) {
+            startActivity(Intent(this, AppPickerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            closePanel()
+        })
+        return scrollContent(inner)
+    }
 
+    private fun buildSystemContent(): View {
+        statusTileViews.clear()
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(6), 0, dp(4))
+        }
         inner.addView(GlassUi.section(this, getString(R.string.sidebar_controls)))
         val controlsGrid = grid(4)
         val wifiOn = wifiState()
         val wifiTile = statusTile(
-            "⌁", getString(R.string.sidebar_wifi), stateText(wifiOn),
+            "\u2301", getString(R.string.sidebar_wifi), stateText(wifiOn),
             GlassUi.status(this, wifiOn)
         ) { toggleWifi() }
         wifiStatus = wifiTile.second
         controlsGrid.addGridItem(wifiTile.first)
         val bluetoothOn = bluetoothState()
         val bluetoothTile = statusTile(
-            "ᛒ", getString(R.string.sidebar_bluetooth), stateText(bluetoothOn),
+            "\u16D2", getString(R.string.sidebar_bluetooth), stateText(bluetoothOn),
             GlassUi.status(this, bluetoothOn)
         ) { toggleBluetooth() }
         bluetoothStatus = bluetoothTile.second
         controlsGrid.addGridItem(bluetoothTile.first)
         val flashTile = statusTile(
-            "✦", getString(R.string.sidebar_flashlight), stateText(torchOn),
+            "\u2726", getString(R.string.sidebar_flashlight), stateText(torchOn),
             GlassUi.status(this, torchOn)
         ) { toggleFlashlight() }
         flashlightStatus = flashTile.second
         controlsGrid.addGridItem(flashTile.first)
         val ringerColor = ringerColor()
         val silentTile = statusTile(
-            "◑", getString(R.string.sidebar_silent), ringerLabel(), ringerColor
+            "\u25D1", getString(R.string.sidebar_silent), ringerLabel(), ringerColor
         ) { toggleRinger() }
         silentStatus = silentTile.second
         controlsGrid.addGridItem(silentTile.first)
         val rotationOn = rotationState()
         val rotationTile = statusTile(
-            "↻", getString(R.string.sidebar_rotation), stateText(rotationOn),
+            "\u21BB", getString(R.string.sidebar_rotation), stateText(rotationOn),
             GlassUi.status(this, rotationOn)
         ) { toggleRotation() }
         rotationStatus = rotationTile.second
         controlsGrid.addGridItem(rotationTile.first)
         val airplaneOn = airplaneState()
         val airplaneTile = statusTile(
-            "✈", getString(R.string.sidebar_airplane), stateText(airplaneOn),
+            "\u2708", getString(R.string.sidebar_airplane), stateText(airplaneOn),
             GlassUi.status(this, airplaneOn)
         ) { openAirplaneSettings() }
         airplaneStatus = airplaneTile.second
         controlsGrid.addGridItem(airplaneTile.first)
         val battery = batteryInfo()
         val batteryTile = statusTile(
-            "▣", getString(R.string.sidebar_battery), getString(R.string.sidebar_battery_percent, battery.first),
+            "\u25A3", getString(R.string.sidebar_battery), getString(R.string.sidebar_battery_percent, battery.first),
             batteryColor(battery.first, battery.second)
         ) { openBatterySettings() }
         batteryStatus = batteryTile.second
         controlsGrid.addGridItem(batteryTile.first)
         val powerSaveOn = powerSaveState()
         val powerSaveTile = statusTile(
-            "⚡", getString(R.string.sidebar_power_save), stateText(powerSaveOn),
+            "\u26A1", getString(R.string.sidebar_power_save), stateText(powerSaveOn),
             GlassUi.status(this, powerSaveOn)
         ) { openBatterySettings() }
         powerSaveStatus = powerSaveTile.second
         controlsGrid.addGridItem(powerSaveTile.first)
         inner.addView(controlsGrid)
 
-        inner.addView(sliderRow("☀", getString(R.string.sidebar_brightness),
+        inner.addView(sliderRow("\u2600", getString(R.string.sidebar_brightness),
             brightnessMax(), currentBrightness()) { value ->
             setBrightness(value)
         })
         inner.addView(volumeStreamRow())
         inner.addView(volumeSliderRow())
+        return scrollContent(inner)
+    }
 
+    private fun buildMediaContent(): View {
+        statusTileViews.clear()
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(6), 0, dp(4))
+        }
         inner.addView(GlassUi.section(this, getString(R.string.sidebar_media)))
         val mediaGrid = grid(3)
-        mediaGrid.addGridItem(tile("⏮", getString(R.string.sidebar_media_previous)) {
+        mediaGrid.addGridItem(tile("\u23EE", getString(R.string.sidebar_media_previous)) {
             mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
         })
-        mediaGrid.addGridItem(tile("⏯", getString(R.string.sidebar_media_play_pause)) {
+        mediaGrid.addGridItem(tile("\u23EF", getString(R.string.sidebar_media_play_pause)) {
             mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
         })
-        mediaGrid.addGridItem(tile("⏭", getString(R.string.sidebar_media_next)) {
+        mediaGrid.addGridItem(tile("\u23ED", getString(R.string.sidebar_media_next)) {
             mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
         })
         inner.addView(mediaGrid)
 
-        inner.addView(GlassUi.section(this, getString(R.string.sidebar_tools)))
-        val toolsGrid = grid(4)
-        toolsGrid.addGridItem(tile("✎", getString(R.string.sidebar_notes)) {
-            showNotes()
-        })
-        toolsGrid.addGridItem(tile("⧉", getString(R.string.sidebar_clipboard)) { showClipboard() })
-        toolsGrid.addGridItem(tile("∑", getString(R.string.sidebar_calculator)) { openCalculator() })
-        toolsGrid.addGridItem(tile("⚙", getString(R.string.sidebar_configuration)) {
-            startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            closePanel()
-        })
-        toolsGrid.addGridItem(tile("⌁", getString(R.string.sidebar_wifi_qr)) {
-            startActivity(Intent(this, WifiQrActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            closePanel()
-        })
+        inner.addView(GlassUi.section(this, getString(R.string.sidebar_screen_record)))
+        val recordGrid = grid(4)
         val recordingTile = statusTile(
-            "●",
+            "\u25CF",
             getString(R.string.sidebar_screen_record),
             recordingStatusText(),
             recordingStatusColor()
         ) { toggleRecording() }
         recordingStatus = recordingTile.second
-        recordingTileView = recordingTile.first
-        toolsGrid.addGridItem(recordingTile.first)
-        toolsGrid.addGridItem(tile("↗", getString(R.string.sidebar_record_share)) {
+        recordGrid.addGridItem(recordingTile.first)
+        recordGrid.addGridItem(tile("\u2197", getString(R.string.sidebar_record_share)) {
             shareLastRecording()
         })
-        toolsGrid.addGridItem(tile("◷", getString(R.string.sidebar_timer)) {
-            openTimer()
-        })
-        toolsGrid.addGridItem(tile("▣", getString(R.string.sidebar_battery_settings)) {
-            openBatterySettings()
-        })
-        inner.addView(toolsGrid)
-
+        inner.addView(recordGrid)
         return scrollContent(inner)
     }
 
@@ -1709,20 +1786,70 @@ class SidebarService : Service() {
     private fun refreshContent() {
         val holder = contentHolder ?: return
         holder.removeAllViews()
-        val target = when (panelPage) {
-            PanelPage.MAIN -> buildMainContent().also { mainContent = it }
-            PanelPage.CLIPBOARD -> buildClipboardContent().also { clipboardContent = it }
-            PanelPage.NOTES -> buildNotesContent().also { notesContent = it }
+        holder.addView(buildPageContent(panelPage))
+        updateTabs()
+    }
+
+    private fun buildPageContent(page: PanelPage): View = when (page) {
+        PanelPage.HOME -> buildHomeContent()
+        PanelPage.APPS -> buildAppsContent()
+        PanelPage.SYSTEM -> buildSystemContent()
+        PanelPage.MEDIA -> buildMediaContent()
+        PanelPage.NOTES -> buildNotesContent()
+        PanelPage.CLIPBOARD -> buildClipboardContent()
+    }
+
+    private fun buildTabBar(): View {
+        val holder = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        mainContent?.visibility = View.GONE
-        clipboardContent?.visibility = View.GONE
-        notesContent?.visibility = View.GONE
-        target.visibility = View.VISIBLE
-        holder.addView(target)
+        val pages = listOf(
+            PanelPage.HOME to getString(R.string.sidebar_tab_home),
+            PanelPage.APPS to getString(R.string.sidebar_tab_apps),
+            PanelPage.SYSTEM to getString(R.string.sidebar_tab_system),
+            PanelPage.MEDIA to getString(R.string.sidebar_tab_media),
+            PanelPage.NOTES to getString(R.string.sidebar_tab_notes),
+            PanelPage.CLIPBOARD to getString(R.string.sidebar_tab_clipboard)
+        )
+        pages.forEach { (page, label) ->
+            val tab = GlassUi.text(this, label, 10.5f, GlassUi.muted(this), true, Gravity.CENTER).apply {
+                background = tileDrawable(14f)
+                setPadding(dp(11), dp(7), dp(11), dp(7))
+                layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                    rightMargin = dp(5)
+                }
+                isClickable = true
+                isFocusable = true
+                contentDescription = label
+                setOnClickListener {
+                    haptic()
+                    if (panelPage == page) return@setOnClickListener
+                    panelPage = page
+                    refreshContent()
+                }
+            }
+            tabViews[page] = tab
+            holder.addView(tab)
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) }
+            addView(holder)
+        }
+    }
+
+    private fun updateTabs() {
+        tabViews.forEach { (page, tab) ->
+            val active = page == panelPage
+            tab.setTextColor(if (active) Color.WHITE else GlassUi.muted(this))
+            tab.background = if (active) GlassUi.pillDrawable(this) else tileDrawable(14f)
+        }
     }
 
     private fun showMain() {
-        panelPage = PanelPage.MAIN
+        panelPage = PanelPage.HOME
         refreshContent()
     }
 
