@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="HyperGlassTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/glass_accent</item>
+        <item name="colorAccent">@color/glass_accent</item>
+        <item name="android:windowBackground">@color/glass_window</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+
+</resources>
