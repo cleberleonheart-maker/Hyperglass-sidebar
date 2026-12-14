@@ -169,6 +169,9 @@ class MainActivity : AppCompatActivity() {
 
         val featureCard = GlassUi.card(this).apply { setPadding(dp(18), dp(14), dp(18), dp(16)) }
         featureCard.addView(GlassUi.section(this, getString(R.string.section_features)))
+        featureCard.addView(GlassUi.text(this, getString(R.string.feature_hint), 11f, GlassUi.muted(this)).apply {
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) }
+        })
         val features = arrayOf(
             "▦" to R.string.feature_apps,
             "⌁" to R.string.feature_controls,
@@ -185,22 +188,13 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
         }
         features.forEachIndexed { index, (icon, label) ->
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = tileBackground()
-                setPadding(dp(10), dp(11), dp(10), dp(11))
-                layoutParams = GridLayout.LayoutParams().apply {
-                    width = 0
-                    height = WRAP
-                    columnSpec = GridLayout.spec(index % 2, 1f)
-                    setMargins(dp(4), dp(4), dp(4), dp(4))
-                }
+            val item = featureTile(icon, getString(label)) { onFeatureClick(label) }
+            item.layoutParams = GridLayout.LayoutParams().apply {
+                width = 0
+                height = WRAP
+                columnSpec = GridLayout.spec(index % 2, 1f)
+                setMargins(dp(4), dp(4), dp(4), dp(4))
             }
-            item.addView(GlassUi.text(this, icon, 17f, GlassUi.accent(this), true, Gravity.CENTER).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(26), WRAP)
-            })
-            item.addView(GlassUi.text(this, getString(label), 11f, text))
             grid.addView(item)
         }
         featureCard.addView(grid)
@@ -302,6 +296,54 @@ class MainActivity : AppCompatActivity() {
             intArrayOf(GlassUi.accent(this@MainActivity), GlassUi.withAlpha(GlassUi.accent(this@MainActivity), 150))).apply {
             cornerRadius = dp(16).toFloat()
         }
+
+    private fun featureTile(icon: String, label: String, click: () -> Unit): View {
+        val item = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = tileBackground()
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { click() }
+        }
+        item.addView(GlassUi.text(this, icon, 17f, GlassUi.accent(this), true, Gravity.CENTER).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(26), WRAP)
+        })
+        item.addView(GlassUi.text(this, label, 11f, GlassUi.text(this)).apply {
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f).apply { leftMargin = dp(6) }
+            maxLines = 2
+        })
+        item.addView(GlassUi.text(this, "›", 16f, GlassUi.muted(this), true, Gravity.CENTER))
+        return item
+    }
+
+    private fun onFeatureClick(feature: Int) {
+        when (feature) {
+            R.string.feature_apps -> startActivity(Intent(this, AppPickerActivity::class.java))
+            R.string.feature_controls -> openSidebarPanel("main")
+            R.string.feature_brightness -> openSidebarPanel("main")
+            R.string.feature_volume_streams -> openSidebarPanel("main")
+            R.string.feature_clipboard -> startActivity(Intent(this, ClipboardActivity::class.java))
+            R.string.feature_qr -> startActivity(Intent(this, WifiQrActivity::class.java))
+            R.string.feature_record -> startActivity(Intent(this, ScreenRecordActivity::class.java))
+            R.string.feature_update -> checkForUpdates(true)
+            R.string.feature_theme -> startActivity(Intent(this, SettingsActivity::class.java))
+        }
+    }
+
+    private fun openSidebarPanel(page: String) {
+        if (!Settings.canDrawOverlays(this)) {
+            toast(getString(R.string.perm_overlay_fix))
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            return
+        }
+        val intent = Intent(this, SidebarService::class.java)
+            .setAction(SidebarService.ACTION_OPEN_PANEL)
+            .putExtra(SidebarService.EXTRA_PANEL_PAGE, page)
+        runCatching { ContextCompat.startForegroundService(this, intent) }
+            .onFailure { toast(getString(R.string.sidebar_panel_error)) }
+    }
 
     private fun refresh() {
         statusUpdaters.forEach { it() }

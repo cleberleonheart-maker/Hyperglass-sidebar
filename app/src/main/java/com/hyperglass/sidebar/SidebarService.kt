@@ -83,6 +83,8 @@ class SidebarService : Service() {
         const val ACTION_START = "com.hyperglass.sidebar.START"
         const val ACTION_STOP = "com.hyperglass.sidebar.STOP"
         const val ACTION_REFRESH = "com.hyperglass.sidebar.REFRESH"
+        const val ACTION_OPEN_PANEL = "com.hyperglass.sidebar.OPEN_PANEL"
+        const val EXTRA_PANEL_PAGE = "com.hyperglass.sidebar.extra.PANEL_PAGE"
         const val CHANNEL_ID = "hyperglass_sidebar"
         const val NOTIFICATION_ID = 2024
     }
@@ -229,6 +231,7 @@ class SidebarService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        var requestedPage: String? = null
         when (intent?.action) {
             ACTION_STOP -> {
                 Prefs.putBoolean(this, Prefs.ENABLED, false)
@@ -237,6 +240,7 @@ class SidebarService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_REFRESH -> rebuildOverlay()
+            ACTION_OPEN_PANEL -> requestedPage = intent.getStringExtra(EXTRA_PANEL_PAGE)
         }
         Prefs.putBoolean(this, Prefs.ENABLED, true)
         val foregroundServiceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -248,6 +252,7 @@ class SidebarService : Service() {
             this, NOTIFICATION_ID, notification(), foregroundServiceType
         )
         ensureOverlay()
+        if (requestedPage != null) openPanel(requestedPage)
         return START_STICKY
     }
 
@@ -650,8 +655,13 @@ class SidebarService : Service() {
         runCatching { windowManager.updateViewLayout(panelView, params) }
     }
 
-    private fun openPanel() {
+    private fun openPanel(page: String? = null) {
         val view = panelView ?: return
+        panelPage = when (page?.lowercase(Locale.getDefault())) {
+            "clipboard" -> PanelPage.CLIPBOARD
+            "notes" -> PanelPage.NOTES
+            else -> PanelPage.MAIN
+        }
         var attached = true
         if (view.parent == null) {
             panelParams = layoutParams(

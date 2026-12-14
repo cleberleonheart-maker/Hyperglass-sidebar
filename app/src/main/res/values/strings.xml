@@ -39,6 +39,7 @@
     <string name="update_check_desc">Buscar a versão mais recente no GitHub</string>
 
     <string name="section_features">Recursos</string>
+    <string name="feature_hint">Toque em um recurso para abrir</string>
     <string name="feature_apps">Atalhos de apps</string>
     <string name="feature_controls">Wi-Fi, Bluetooth, lanterna</string>
     <string name="feature_brightness">Brilho do sistema</string>
