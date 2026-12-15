@@ -2,11 +2,13 @@ package com.hyperglass.sidebar
 
 import android.Manifest
 import android.app.ActivityManager
+import android.app.Dialog
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -17,13 +19,13 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -37,6 +39,8 @@ class MainActivity : AppCompatActivity() {
     private val statusUpdaters = mutableListOf<() -> Unit>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var updateProgressMessage: TextView? = null
+    private var updateProgressBar: ProgressBar? = null
+    private var updateDownloadCancelled = false
     private lateinit var statusChip: TextView
     private lateinit var actionButton: TextView
     private val pendingRefresh = Runnable {         refresh()
@@ -403,17 +407,85 @@ class MainActivity : AppCompatActivity() {
 
     private fun showUpdateDialog(release: AppRelease) {
         val notes = release.notes.take(MAX_RELEASE_NOTES_LENGTH)
-        val details = if (notes.isBlank()) "" else "\n\n$notes"
-        val message = getString(R.string.update_available_message, release.version, details)
-        AlertDialog.Builder(this)
-            .setTitle(R.string.update_available_title)
-            .setMessage(message)
-            .setPositiveButton(R.string.update_install) { _, _ -> downloadUpdate(release) }
-            .setNegativeButton(R.string.update_later) { _, _ ->
-                Prefs.putString(this, Prefs.SKIPPED_UPDATE_VERSION, release.version)
-            }
-            .show()
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GlassUi.glassDrawable(this@MainActivity, 26f)
+            setPadding(dp(22), dp(20), dp(22), dp(18))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(GlassUi.text(this, "HG", 13f, Color.WHITE, true, Gravity.CENTER).apply {
+            background = GlassUi.circleDrawable(this@MainActivity, GlassUi.accent(this@MainActivity))
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(10) }
+        })
+        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titles.addView(GlassUi.text(this, getString(R.string.update_available_title), 17f, GlassUi.text(this), true))
+        titles.addView(GlassUi.text(
+            this,
+            getString(R.string.update_available_version, BuildConfig.VERSION_NAME, release.version),
+            11f,
+            GlassUi.muted(this)
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(3) }
+        })
+        header.addView(titles)
+        body.addView(header)
+
+        if (notes.isNotBlank()) {
+            body.addView(ScrollView(this).apply {
+                isVerticalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) }
+                addView(GlassUi.text(this@MainActivity, notes, 12f, GlassUi.text(this@MainActivity)).apply {
+                    layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+                })
+            })
+        }
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(16) }
+        }
+        actions.addView(updateDialogButton(getString(R.string.update_later), false) {
+            Prefs.putString(this, Prefs.SKIPPED_UPDATE_VERSION, release.version)
+            dialog.dismiss()
+        })
+        actions.addView(updateDialogButton(getString(R.string.update_install), true) {
+            dialog.dismiss()
+            downloadUpdate(release)
+        })
+        body.addView(actions)
+
+        dialog.setContentView(body)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.show()
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.88f).toInt(), WRAP)
+        dialog.window?.setDimAmount(0.55f)
     }
+
+    private fun updateDialogButton(label: String, primary: Boolean, click: () -> Unit): TextView =
+        GlassUi.text(
+            this,
+            label,
+            13f,
+            if (primary) Color.WHITE else GlassUi.muted(this),
+            true,
+            Gravity.CENTER
+        ).apply {
+            background = if (primary) GlassUi.pillDrawable(this@MainActivity)
+            else GlassUi.rippleDrawable(this@MainActivity, 999f)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+                leftMargin = dp(4)
+                rightMargin = dp(4)
+            }
+            setOnClickListener { click() }
+        }
 
     private fun downloadUpdate(release: AppRelease) {
         val downloadUrl = release.downloadUrl
@@ -430,17 +502,20 @@ class MainActivity : AppCompatActivity() {
         }
         val directory = getExternalFilesDir("Download") ?: File(filesDir, "updates")
         val target = File(directory, "update-${release.version}.apk")
+        updateDownloadCancelled = false
         val progress = showUpdateProgress()
         Thread {
             val downloaded = downloadApk(downloadUrl, target) { percent ->
                 mainHandler.post {
                     if (!progress.isShowing) return@post
                     updateProgressMessage?.text = getString(R.string.update_downloading, percent)
+                    updateProgressBar?.progress = percent
                 }
             }
             mainHandler.post {
                 if (isFinishing || isDestroyed) return@post
                 if (progress.isShowing) progress.dismiss()
+                if (updateDownloadCancelled) return@post
                 if (!downloaded) {
                     toast(getString(R.string.update_check_failed))
                     return@post
@@ -450,23 +525,35 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun showUpdateProgress(): AlertDialog {
+    private fun showUpdateProgress(): Dialog {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GlassUi.glassDrawable(this@MainActivity, 26f)
+            setPadding(dp(22), dp(20), dp(22), dp(18))
+        }
         val message = GlassUi.text(this, getString(R.string.update_downloading, 0), 13f, GlassUi.text(this))
         updateProgressMessage = message
+        body.addView(message)
         val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) }
         }
-        val holder = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(20), dp(24), dp(8))
-            addView(message)
-            addView(progressBar, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
-        }
-        return AlertDialog.Builder(this)
-            .setView(holder)
-            .setCancelable(false)
-            .create()
-            .also { it.show() }
+        updateProgressBar = progressBar
+        body.addView(progressBar)
+        body.addView(updateDialogButton(getString(R.string.update_cancel), false) {
+            updateDownloadCancelled = true
+            dialog.dismiss()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(14) }
+        })
+        dialog.setContentView(body)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.show()
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.82f).toInt(), WRAP)
+        dialog.window?.setDimAmount(0.55f)
+        return dialog
     }
 
     private fun downloadApk(url: String, target: File, onProgress: (Int) -> Unit): Boolean {
