@@ -27,6 +27,7 @@ object Prefs {
     const val RECORDING_LAST_PATH = "recording_last_path"
     const val LAST_UPDATE_CHECK = "last_update_check"
     const val SKIPPED_UPDATE_VERSION = "skipped_update_version"
+    const val CHECKED_VERSION_CODE = "checked_version_code"
     const val UI_DIRTY = "ui_dirty"
 
     fun store(context: Context): SharedPreferences =

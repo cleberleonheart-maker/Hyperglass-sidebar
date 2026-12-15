@@ -41,6 +41,7 @@ class MainActivity : AppCompatActivity() {
     private var updateProgressMessage: TextView? = null
     private var updateProgressBar: ProgressBar? = null
     private var updateDownloadCancelled = false
+    private var dialogRef: Dialog? = null
     private lateinit var statusChip: TextView
     private lateinit var actionButton: TextView
     private val pendingRefresh = Runnable {         refresh()
@@ -50,7 +51,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        resetUpdateCheckIfVersionChanged()
         setContentView(buildUi())
+    }
+
+    private fun resetUpdateCheckIfVersionChanged() {
+        val stored = Prefs.getInt(this, Prefs.CHECKED_VERSION_CODE, 0)
+        if (stored == BuildConfig.VERSION_CODE) return
+        Prefs.putInt(this, Prefs.CHECKED_VERSION_CODE, BuildConfig.VERSION_CODE)
+        Prefs.putLong(this, Prefs.LAST_UPDATE_CHECK, 0L)
+        Prefs.putString(this, Prefs.SKIPPED_UPDATE_VERSION, "")
     }
 
     override fun onResume() {
@@ -393,11 +403,23 @@ class MainActivity : AppCompatActivity() {
             updateCheckRunning = false
             if (isFinishing || isDestroyed) return@check
             if (release == null) {
-                if (force) toast(getString(R.string.update_check_failed))
+                if (force) {
+                    showInfoDialog(
+                        getString(R.string.update_failed_title),
+                        getString(R.string.update_check_failed),
+                        getString(R.string.update_retry)
+                    ) { checkForUpdates(true) }
+                }
                 return@check
             }
             if (!UpdateChecker.isNewer(release.version, BuildConfig.VERSION_NAME)) {
-                if (force) toast(getString(R.string.update_current))
+                if (force) {
+                    showInfoDialog(
+                        getString(R.string.update_current_title),
+                        getString(R.string.update_current),
+                        getString(R.string.update_ok)
+                    ) {}
+                }
                 return@check
             }
             if (!force && Prefs.getString(this, Prefs.SKIPPED_UPDATE_VERSION) == release.version) return@check
@@ -407,33 +429,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun showUpdateDialog(release: AppRelease) {
         val notes = release.notes.take(MAX_RELEASE_NOTES_LENGTH)
-        val dialog = Dialog(this)
-        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GlassUi.glassDrawable(this@MainActivity, 26f)
             setPadding(dp(22), dp(20), dp(22), dp(18))
         }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        header.addView(GlassUi.text(this, "HG", 13f, Color.WHITE, true, Gravity.CENTER).apply {
-            background = GlassUi.circleDrawable(this@MainActivity, GlassUi.accent(this@MainActivity))
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(10) }
-        })
-        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titles.addView(GlassUi.text(this, getString(R.string.update_available_title), 17f, GlassUi.text(this), true))
-        titles.addView(GlassUi.text(
-            this,
-            getString(R.string.update_available_version, BuildConfig.VERSION_NAME, release.version),
-            11f,
-            GlassUi.muted(this)
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(3) }
-        })
-        header.addView(titles)
-        body.addView(header)
+        body.addView(updateDialogHeader(
+            getString(R.string.update_available_title),
+            getString(R.string.update_available_version, BuildConfig.VERSION_NAME, release.version)
+        ))
 
         if (notes.isNotBlank()) {
             body.addView(ScrollView(this).apply {
@@ -453,19 +457,69 @@ class MainActivity : AppCompatActivity() {
         }
         actions.addView(updateDialogButton(getString(R.string.update_later), false) {
             Prefs.putString(this, Prefs.SKIPPED_UPDATE_VERSION, release.version)
-            dialog.dismiss()
+            dialogRef?.dismiss()
         })
         actions.addView(updateDialogButton(getString(R.string.update_install), true) {
-            dialog.dismiss()
+            dialogRef?.dismiss()
             downloadUpdate(release)
         })
         body.addView(actions)
+        showGlassDialog(body, 0.88f)
+    }
 
+    private fun showInfoDialog(title: String, message: String, confirmLabel: String, onConfirm: () -> Unit) {
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GlassUi.glassDrawable(this@MainActivity, 26f)
+            setPadding(dp(22), dp(20), dp(22), dp(18))
+        }
+        body.addView(updateDialogHeader(title, null))
+        body.addView(GlassUi.text(this, message, 12f, GlassUi.muted(this)).apply {
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) }
+        })
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(16) }
+        }
+        actions.addView(updateDialogButton(confirmLabel, true) {
+            dialogRef?.dismiss()
+            onConfirm()
+        })
+        body.addView(actions)
+        showGlassDialog(body, 0.88f)
+    }
+
+    private fun updateDialogHeader(title: String, subtitle: String?): View {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(GlassUi.text(this, "HG", 13f, Color.WHITE, true, Gravity.CENTER).apply {
+            background = GlassUi.circleDrawable(this@MainActivity, GlassUi.accent(this@MainActivity))
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(10) }
+        })
+        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titles.addView(GlassUi.text(this, title, 17f, GlassUi.text(this), true))
+        if (!subtitle.isNullOrBlank()) {
+            titles.addView(GlassUi.text(this, subtitle, 11f, GlassUi.muted(this)).apply {
+                layoutParams = LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(3) }
+            })
+        }
+        header.addView(titles)
+        return header
+    }
+
+    private fun showGlassDialog(body: View, widthRatio: Float): Dialog {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         dialog.setContentView(body)
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         dialog.show()
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.88f).toInt(), WRAP)
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * widthRatio).toInt(), WRAP)
         dialog.window?.setDimAmount(0.55f)
+        dialogRef = dialog
+        return dialog
     }
 
     private fun updateDialogButton(label: String, primary: Boolean, click: () -> Unit): TextView =
@@ -494,9 +548,14 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-            toast(getString(R.string.update_install_permission_needed))
-            runCatching {
-                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            showInfoDialog(
+                getString(R.string.update_permission_title),
+                getString(R.string.update_install_permission_needed),
+                getString(R.string.update_open_settings)
+            ) {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                }
             }
             return
         }
@@ -526,8 +585,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showUpdateProgress(): Dialog {
-        val dialog = Dialog(this)
-        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GlassUi.glassDrawable(this@MainActivity, 26f)
@@ -544,16 +601,11 @@ class MainActivity : AppCompatActivity() {
         body.addView(progressBar)
         body.addView(updateDialogButton(getString(R.string.update_cancel), false) {
             updateDownloadCancelled = true
-            dialog.dismiss()
+            dialogRef?.dismiss()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(14) }
         })
-        dialog.setContentView(body)
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        dialog.show()
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.82f).toInt(), WRAP)
-        dialog.window?.setDimAmount(0.55f)
-        return dialog
+        return showGlassDialog(body, 0.82f)
     }
 
     private fun downloadApk(url: String, target: File, onProgress: (Int) -> Unit): Boolean {
@@ -648,7 +700,7 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
-        const val UPDATE_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1_000L
+        const val UPDATE_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1_000L
         const val MAX_RELEASE_NOTES_LENGTH = 800
     }
 }
