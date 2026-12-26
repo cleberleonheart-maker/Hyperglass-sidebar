@@ -2106,12 +2106,20 @@ class SidebarService : Service() {
             toast(getString(R.string.sidebar_bluetooth_unavailable))
             return
         }
-        runCatching {
-            @Suppress("DEPRECATION")
-            if (adapter.isEnabled) adapter.disable() else adapter.enable()
-        }.onFailure {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
             startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            closePanel()
+            return
+        } else {
+            runCatching {
+                @Suppress("DEPRECATION")
+                if (adapter.isEnabled) adapter.disable() else adapter.enable()
+            }.onFailure {
+                startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
         val bluetoothOn = bluetoothState()
         bluetoothStatus?.apply {
