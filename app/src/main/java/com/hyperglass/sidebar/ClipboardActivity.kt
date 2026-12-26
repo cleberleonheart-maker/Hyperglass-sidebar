@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.Editable
@@ -62,7 +61,7 @@ class ClipboardActivity : AppCompatActivity() {
 
     private fun buildUi(): View {
         val root = ScrollView(this).apply {
-            setBackgroundColor(if (GlassUi.dark(this@ClipboardActivity)) Color.parseColor("#0A101D") else Color.parseColor("#EEF3FA"))
+            setBackgroundColor(GlassUi.pageBackground(this@ClipboardActivity))
             overScrollMode = View.OVER_SCROLL_NEVER
         }
         val content = LinearLayout(this).apply {
@@ -369,11 +368,7 @@ class ClipboardActivity : AppCompatActivity() {
     }
 
     private fun tileBackground(): GradientDrawable =
-        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(GlassUi.tile(this), GlassUi.tile(this))).apply {
-            cornerRadius = dp(14).toFloat()
-            setStroke(dp(1), GlassUi.withAlpha(GlassUi.accent(this@ClipboardActivity), 40))
-        }
+        GlassUi.tileBackground(this, 14f, 40)
 
     private companion object {
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT

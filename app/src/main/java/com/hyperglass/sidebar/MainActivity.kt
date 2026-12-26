@@ -89,7 +89,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildUi(): View {
         val text = GlassUi.text(this)
         val root = ScrollView(this).apply {
-            setBackgroundColor(if (GlassUi.dark(this@MainActivity)) Color.parseColor("#0A101D") else Color.parseColor("#EEF3FA"))
+            setBackgroundColor(GlassUi.pageBackground(this@MainActivity))
             overScrollMode = View.OVER_SCROLL_NEVER
         }
         val content = LinearLayout(this).apply {
@@ -300,11 +300,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun tileBackground(): GradientDrawable =
-        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(GlassUi.tile(this), GlassUi.tile(this))).apply {
-            cornerRadius = dp(16).toFloat()
-            setStroke(dp(1), GlassUi.withAlpha(GlassUi.accent(this@MainActivity), 40))
-        }
+        GlassUi.tileBackground(this, 16f, 40)
 
     private fun pillBackground(color: Int): GradientDrawable =
         GradientDrawable().apply {

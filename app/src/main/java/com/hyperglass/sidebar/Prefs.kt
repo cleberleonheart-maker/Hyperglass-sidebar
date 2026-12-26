@@ -9,6 +9,7 @@ object Prefs {
     const val ENABLED = "enabled"
     const val THEME = "theme"
     const val ACCENT = "accent"
+    const val GLASS_EFFECT = "glass_effect"
     const val OPACITY = "opacity"
     const val SIDE = "side"
     const val HAPTICS = "haptics"
@@ -61,18 +62,12 @@ object Prefs {
         store(context).edit().putString(key, value).apply()
     }
 
-    fun reset(context: Context) {
+    fun resetAppearance(context: Context) {
         store(context).edit()
             .putInt(THEME, 0)
             .putInt(ACCENT, 0)
+            .putInt(GLASS_EFFECT, GlassUi.EFFECT_CLASSIC)
             .putInt(OPACITY, 88)
-            .putInt(SIDE, 1)
-            .putBoolean(HAPTICS, true)
-            .putBoolean(AUTOSTART, false)
-            .putInt(HANDLE_SIZE, 72)
-            .putInt(HANDLE_Y_RATIO, 333)
-            .remove(HANDLE_Y)
-            .putString(APPS, "")
             .apply()
     }
 }

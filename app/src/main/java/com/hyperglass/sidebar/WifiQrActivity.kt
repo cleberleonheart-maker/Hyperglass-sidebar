@@ -59,7 +59,7 @@ class WifiQrActivity : AppCompatActivity() {
 
     private fun buildUi(): View {
         val root = ScrollView(this).apply {
-            setBackgroundColor(if (GlassUi.dark(this@WifiQrActivity)) Color.parseColor("#0A101D") else Color.parseColor("#EEF3FA"))
+            setBackgroundColor(GlassUi.pageBackground(this@WifiQrActivity))
             overScrollMode = View.OVER_SCROLL_NEVER
         }
         val content = LinearLayout(this).apply {
@@ -338,11 +338,7 @@ class WifiQrActivity : AppCompatActivity() {
         }
 
     private fun tileBackground(): GradientDrawable =
-        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(GlassUi.tile(this), GlassUi.tile(this))).apply {
-            cornerRadius = dp(14).toFloat()
-            setStroke(dp(1), GlassUi.withAlpha(GlassUi.accent(this@WifiQrActivity), 40))
-        }
+        GlassUi.tileBackground(this, 14f, 40)
 
     private fun accentBackground(): GradientDrawable =
         GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,

@@ -343,9 +343,9 @@ class ScreenRecordService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText("Recording screen")
+            .setContentText(getString(R.string.screen_record_notification_text))
             .setContentIntent(open)
-            .addAction(R.mipmap.ic_launcher, "Stop", stop)
+            .addAction(R.mipmap.ic_launcher, getString(R.string.screen_record_stop), stop)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -356,7 +356,7 @@ class ScreenRecordService : Service() {
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(NotificationManager::class.java)
-        val channel = NotificationChannel(CHANNEL_ID, "Screen recording", NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL_ID, getString(R.string.screen_record_channel_name), NotificationManager.IMPORTANCE_LOW)
         channel.setSound(null, null)
         manager.createNotificationChannel(channel)
     }

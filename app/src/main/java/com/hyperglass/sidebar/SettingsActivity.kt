@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -29,7 +30,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun buildUi(): View {
         val root = ScrollView(this).apply {
-            setBackgroundColor(if (GlassUi.dark(this@SettingsActivity)) Color.parseColor("#0A101D") else Color.parseColor("#EEF3FA"))
+            setBackgroundColor(GlassUi.pageBackground(this@SettingsActivity))
             overScrollMode = View.OVER_SCROLL_NEVER
         }
         val content = LinearLayout(this).apply {
@@ -59,6 +60,19 @@ class SettingsActivity : AppCompatActivity() {
             getString(R.string.theme_black) to 3
         ), Prefs.getInt(this, Prefs.THEME, 0)) { value ->
             Prefs.putInt(this, Prefs.THEME, value)
+            notifyService()
+            markDirty()
+        })
+
+        appearance.addView(labeledOptions(getString(R.string.pref_glass_effect), arrayOf(
+            getString(R.string.glass_classic) to GlassUi.EFFECT_CLASSIC,
+            getString(R.string.glass_crystal) to GlassUi.EFFECT_CRYSTAL,
+            getString(R.string.glass_aurora) to GlassUi.EFFECT_AURORA,
+            getString(R.string.glass_frost) to GlassUi.EFFECT_FROST,
+            getString(R.string.glass_prism) to GlassUi.EFFECT_PRISM
+        ), GlassUi.effect(this)) { value ->
+            Prefs.putInt(this, Prefs.GLASS_EFFECT, value)
+            notifyService()
             markDirty()
         })
 
@@ -81,6 +95,7 @@ class SettingsActivity : AppCompatActivity() {
                 }
                 setOnClickListener {
                     Prefs.putInt(this@SettingsActivity, Prefs.ACCENT, index)
+                    notifyService()
                     markDirty()
                     recreate()
                 }
@@ -142,7 +157,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(dp(10), dp(13), dp(10), dp(13))
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) }
             setOnClickListener {
-                Prefs.reset(this@SettingsActivity)
+                Prefs.resetAppearance(this@SettingsActivity)
                 markDirty()
                 notifyService()
                 Toast.makeText(this@SettingsActivity, getString(R.string.pref_reset_done), Toast.LENGTH_SHORT).show()
@@ -166,24 +181,28 @@ class SettingsActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(10) }
         }
         wrap.addView(subLabel(label).apply { layoutParams = LinearLayout.LayoutParams(MATCH, WRAP) })
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        val grid = GridLayout(this).apply {
+            columnCount = 2
             layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) }
         }
-        options.forEach { (title, value) ->
+        options.forEachIndexed { index, (title, value) ->
             val active = value == selected
             val button = GlassUi.text(this, title, 11f,
                 if (active) GlassUi.accent(this) else GlassUi.muted(this), true, Gravity.CENTER).apply {
                 background = optionBackground(active)
                 setPadding(dp(6), dp(10), dp(6), dp(10))
-                layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f).apply {
-                    if (value != options.first().second) leftMargin = dp(6)
+                layoutParams = GridLayout.LayoutParams().apply {
+                    width = 0
+                    height = WRAP
+                    columnSpec = GridLayout.spec(index % 2, 1f)
+                    rowSpec = GridLayout.spec(index / 2)
+                    setMargins(dp(3), dp(3), dp(3), dp(3))
                 }
                 setOnClickListener {
                     onSelect(value)
-                    (0 until row.childCount).forEach { index ->
-                        val view = row.getChildAt(index) as TextView
-                        val isActive = options[index].second == value
+                    (0 until grid.childCount).forEach { childIndex ->
+                        val view = grid.getChildAt(childIndex) as TextView
+                        val isActive = options[childIndex].second == value
                         view.background = optionBackground(isActive)
                         view.setTextColor(if (isActive) GlassUi.accent(this@SettingsActivity) else GlassUi.muted(this@SettingsActivity))
                     }
@@ -191,9 +210,9 @@ class SettingsActivity : AppCompatActivity() {
                     recreate()
                 }
             }
-            row.addView(button)
+            grid.addView(button)
         }
-        wrap.addView(row)
+        wrap.addView(grid)
         return wrap
     }
 
@@ -269,11 +288,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun tileBackground(): GradientDrawable =
-        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(GlassUi.tile(this), GlassUi.tile(this))).apply {
-            cornerRadius = dp(16).toFloat()
-            setStroke(dp(1), GlassUi.withAlpha(GlassUi.accent(this@SettingsActivity), 40))
-        }
+        GlassUi.tileBackground(this, 16f, 40)
 
     private fun markDirty() {
         Prefs.putBoolean(this, Prefs.UI_DIRTY, true)

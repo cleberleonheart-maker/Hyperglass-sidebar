@@ -2,15 +2,12 @@ package com.hyperglass.sidebar
 
 import android.content.ClipData
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.VibrationEffect
-import android.os.Vibrator
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.DragEvent
@@ -104,7 +101,7 @@ class AppPickerActivity : AppCompatActivity() {
 
     private fun buildUi(): View {
         val root = ScrollView(this).apply {
-            setBackgroundColor(if (GlassUi.dark(this@AppPickerActivity)) Color.parseColor("#0A101D") else Color.parseColor("#EEF3FA"))
+            setBackgroundColor(GlassUi.pageBackground(this@AppPickerActivity))
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -387,22 +384,9 @@ class AppPickerActivity : AppCompatActivity() {
     }
 
     private fun tileBackground(): GradientDrawable =
-        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(GlassUi.tile(this), GlassUi.tile(this))).apply {
-            cornerRadius = dp(14).toFloat()
-            setStroke(dp(1), GlassUi.withAlpha(GlassUi.accent(this@AppPickerActivity), 35))
-        }
+        GlassUi.tileBackground(this, 14f, 35)
 
-    private fun haptic() {
-        if (!Prefs.getBoolean(this, Prefs.HAPTICS, true)) return
-        val vibrator = getSystemService(VIBRATOR_SERVICE) as? Vibrator ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createOneShot(18, 90))
-        } else {
-            @Suppress("DEPRECATION")
-            vibrator.vibrate(18)
-        }
-    }
+    private fun haptic() = GlassUi.haptic(this)
 
     private companion object {
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT

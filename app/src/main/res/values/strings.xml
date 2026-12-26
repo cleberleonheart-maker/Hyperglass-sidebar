@@ -56,6 +56,12 @@
     <string name="theme_light">Claro</string>
     <string name="theme_dark">Escuro</string>
     <string name="theme_black">Preto</string>
+    <string name="pref_glass_effect">Efeito do vidro</string>
+    <string name="glass_classic">Clássico</string>
+    <string name="glass_crystal">Cristal</string>
+    <string name="glass_aurora">Aurora</string>
+    <string name="glass_frost">Gelo</string>
+    <string name="glass_prism">Prisma</string>
     <string name="pref_accent">Cor de destaque</string>
     <string name="pref_opacity">Opacidade do vidro</string>
     <string name="pref_haptics">Feedback tátil</string>
@@ -128,6 +134,12 @@
     <string name="sidebar_hide">Ocultar painel</string>
     <string name="sidebar_panel_error">Não foi possível abrir o painel</string>
     <string name="sidebar_permission_needed">Permita o acesso nas permissões do app</string>
+    <string name="sidebar_app_unavailable">App não disponível</string>
+    <string name="sidebar_calculator_missing">Calculadora não encontrada</string>
+    <string name="sidebar_bluetooth_unavailable">Bluetooth indisponível</string>
+    <string name="sidebar_flashlight_unavailable">Lanterna indisponível</string>
+    <string name="sidebar_camera_permission_needed">Permita a câmera nas permissões do app</string>
+    <string name="sidebar_flashlight_failed">Não foi possível ativar a lanterna</string>
     <string name="sidebar_clipboard_empty">Nada copiado ainda</string>
     <string name="sidebar_clipboard_title">Área de transferência</string>
     <string name="sidebar_clipboard_search">Buscar na transferência…</string>
@@ -171,6 +183,9 @@
     <string name="sidebar_record_none">Nenhuma gravação</string>
     <string name="sidebar_record_share_failed">Não foi possível compartilhar a gravação</string>
     <string name="sidebar_record_stop_failed">Não foi possível parar a gravação</string>
+    <string name="screen_record_channel_name">Gravação de tela</string>
+    <string name="screen_record_notification_text">Gravando tela</string>
+    <string name="screen_record_stop">Parar</string>
     <string name="sidebar_notes_quick">NOTAS RÁPIDAS</string>
     <string name="sidebar_notes_from_clipboard">Da transferência</string>
     <string name="sidebar_notes_open_editor">Editor</string>

@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.ClipData
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -29,8 +30,6 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
-import android.os.VibrationEffect
-import android.os.Vibrator
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.text.Editable
@@ -1886,7 +1885,7 @@ class SidebarService : Service() {
     private fun launchApp(packageName: String) {
         val intent = packageManager.getLaunchIntentForPackage(packageName)
         if (intent == null) {
-            toast("App não disponível")
+            toast(getString(R.string.sidebar_app_unavailable))
             return
         }
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -1897,7 +1896,7 @@ class SidebarService : Service() {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_CALCULATOR)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (intent.resolveActivity(packageManager) != null) startActivity(intent)
-        else toast("Calculadora não encontrada")
+        else toast(getString(R.string.sidebar_calculator_missing))
         closePanel()
     }
 
@@ -2084,30 +2083,35 @@ class SidebarService : Service() {
         closePanel()
     }
 
-    private fun bluetoothState(): Boolean = runCatching {
-        BluetoothAdapter.getDefaultAdapter()?.isEnabled == true
-    }.getOrDefault(false)
+    private fun bluetoothAdapter(): BluetoothAdapter? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(BluetoothManager::class.java).adapter
+        } else {
+            @Suppress("DEPRECATION")
+            BluetoothAdapter.getDefaultAdapter()
+        }
+    }.getOrNull()
+
+    private fun bluetoothState(): Boolean = bluetoothAdapter()?.isEnabled == true
 
     private fun toggleBluetooth() {
-        val adapter = BluetoothAdapter.getDefaultAdapter()
-        if (adapter == null) {
-            toast("Bluetooth indisponível")
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-            toast(getString(R.string.sidebar_permission_needed))
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:$packageName")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             closePanel()
             return
-        } else {
-            runCatching {
-                @Suppress("DEPRECATION")
-                if (adapter.isEnabled) adapter.disable() else adapter.enable()
-            }.onFailure {
-                startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
+        }
+        val adapter = bluetoothAdapter()
+        if (adapter == null) {
+            toast(getString(R.string.sidebar_bluetooth_unavailable))
+            return
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            if (adapter.isEnabled) adapter.disable() else adapter.enable()
+        }.onFailure {
+            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
         val bluetoothOn = bluetoothState()
         bluetoothStatus?.apply {
@@ -2147,11 +2151,11 @@ class SidebarService : Service() {
             }
         }.getOrNull().also { torchCameraId = it }
         if (id == null) {
-            toast("Lanterna indisponível")
+            toast(getString(R.string.sidebar_flashlight_unavailable))
             return
         }
         if (checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            toast("Permita a câmera nas permissões do app")
+            toast(getString(R.string.sidebar_camera_permission_needed))
             return
         }
         val previous = torchOn
@@ -2169,7 +2173,7 @@ class SidebarService : Service() {
                 text = stateText(previous)
                 setTextColor(GlassUi.status(this@SidebarService, previous))
             }
-            toast("Não foi possível ativar a lanterna")
+            toast(getString(R.string.sidebar_flashlight_failed))
         }
     }
 
@@ -2311,14 +2315,7 @@ class SidebarService : Service() {
         toast(getString(R.string.sidebar_clipboard_cleared))
     }
 
-    private fun haptic() {
-        if (!Prefs.getBoolean(this, Prefs.HAPTICS, true)) return
-        val vibrator = getSystemService(VIBRATOR_SERVICE) as? Vibrator ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            vibrator.vibrate(VibrationEffect.createOneShot(18, 90))
-        else
-            @Suppress("DEPRECATION") vibrator.vibrate(18)
-    }
+    private fun haptic() = GlassUi.haptic(this)
 
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()

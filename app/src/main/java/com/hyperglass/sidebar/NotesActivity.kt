@@ -222,7 +222,7 @@ class NotesActivity : AppCompatActivity() {
     }
 
     private fun scrollRoot(): ScrollView = ScrollView(this).apply {
-        setBackgroundColor(if (GlassUi.dark(this@NotesActivity)) Color.parseColor("#0A101D") else Color.parseColor("#EEF3FA"))
+        setBackgroundColor(GlassUi.pageBackground(this@NotesActivity))
     }
 
     private fun verticalContent(root: ScrollView): LinearLayout = LinearLayout(this).apply {
@@ -249,11 +249,7 @@ class NotesActivity : AppCompatActivity() {
         }
 
     private fun tileBackground(radius: Float = 14f): GradientDrawable =
-        GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(GlassUi.tile(this), GlassUi.tile(this))).apply {
-            cornerRadius = dp(radius).toFloat()
-            setStroke(dp(1), GlassUi.withAlpha(GlassUi.accent(this@NotesActivity), 40))
-        }
+        GlassUi.tileBackground(this, radius, 40)
 
     private fun accentBackground(): GradientDrawable =
         GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
